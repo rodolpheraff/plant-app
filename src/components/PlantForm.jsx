@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { searchPlants, toFormFields } from '../plantDatabase.js'
 
 const EMOJIS = ['🌿', '🌱', '🪴', '🌵', '🌴', '🌳', '🌾', '🍀', '🌺', '🌸', '🌻', '🌹', '🍃', '🎋', '🎍', '🪷', '🌼', '🌷', '🍁', '🫐']
 
@@ -127,6 +128,17 @@ const styles = `
   }
 
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  .suggestions { margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; }
+  .suggestion {
+    display: flex; align-items: center; gap: 0.6rem; text-align: left;
+    background: #0f1f0f; border: 1px solid #2a3d2a; border-radius: 10px;
+    padding: 0.6rem 0.8rem; color: #c8e6c0; font-family: 'DM Sans', sans-serif;
+    font-size: 0.92rem; cursor: pointer;
+  }
+  .suggestion:hover { border-color: #5a9a4a; }
+  .suggestion em { color: #5a7a52; font-size: 0.8rem; margin-left: 0.3rem; }
+  .suggestion-emoji { font-size: 1.2rem; }
 
   .identified-badge {
     background: rgba(122,184,112,0.12);
@@ -273,7 +285,7 @@ const styles = `
 
 const defaultForm = {
   nom: '', nomLatin: '', emoji: '🌿', lieu: '',
-  exposition: 'mi_ombre', arrosageFreq: 7,
+  exposition: 'mi_ombre', arrosageFreq: 7, arrosageFreqHiver: 14,
   arrosageNote: '', terreType: '', engrais: '',
   rempotage: '', notes: ''
 }
@@ -281,62 +293,27 @@ const defaultForm = {
 export default function PlantForm({ plant, onSave, onCancel, saving }) {
   const [form, setForm] = useState(plant ? { ...defaultForm, ...plant } : defaultForm)
   const [searchName, setSearchName] = useState(plant?.nom || '')
-  const [identifying, setIdentifying] = useState(false)
   const [aiStatus, setAiStatus] = useState(null)
   const [identified, setIdentified] = useState(!!plant)
   const [showDetails, setShowDetails] = useState(!!plant)
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
 
-  const identify = async () => {
+  const suggestions = !identified && searchName.trim().length >= 2 ? searchPlants(searchName) : []
+
+  const fillFrom = (fiche) => {
+    // Garde ce que l'utilisateur a déjà saisi pour l'emplacement et ses notes perso
+    setForm(f => ({ ...f, ...toFormFields(fiche), lieu: f.lieu }))
+    setSearchName(fiche.nom)
+    setIdentified(true)
+    setAiStatus('success')
+  }
+
+  const identify = () => {
     if (!searchName.trim()) return
-    setIdentifying(true)
-    setAiStatus('loading')
-    setIdentified(false)
-
-    try {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'claude-sonnet-4-20250514',
-          max_tokens: 1000,
-          messages: [{
-            role: 'user',
-            content: `Tu es un expert en botanique. L'utilisateur a une plante nommée "${searchName}".
-Réponds UNIQUEMENT avec un objet JSON valide, sans texte avant ou après, sans backticks.
-Format exact :
-{
-  "nom": "nom commun français",
-  "nomLatin": "nom latin",
-  "emoji": "emoji le plus adapté parmi : 🌿 🌱 🪴 🌵 🌴 🌳 🌾 🍀 🌺 🌸 🌻 🌹 🍃 🎋 🪷 🌼 🌷",
-  "exposition": "plein_soleil" ou "mi_ombre" ou "ombre",
-  "arrosageFreq": nombre de jours entre chaque arrosage (nombre entier),
-  "arrosageNote": "conseil arrosage court",
-  "terreType": "type de terre idéal",
-  "engrais": "conseil engrais court",
-  "rempotage": "fréquence rempotage",
-  "notes": "1-2 phrases de conseils essentiels pour un débutant en ville"
-}`
-          }]
-        })
-      })
-
-      const data = await res.json()
-      const text = data.content?.[0]?.text || ''
-      const clean = text.replace(/```json|```/g, '').trim()
-      const info = JSON.parse(clean)
-
-      setForm(f => ({ ...f, ...info }))
-      setSearchName(info.nom)
-      setIdentified(true)
-      setAiStatus('success')
-      setShowDetails(true)
-    } catch (e) {
-      setAiStatus('error')
-    } finally {
-      setIdentifying(false)
-    }
+    const [best] = searchPlants(searchName, 1)
+    if (best) fillFrom(best)
+    else { setAiStatus('error'); setIdentified(true) }
   }
 
   const handleSubmit = () => {
@@ -360,38 +337,43 @@ Format exact :
               <input
                 className="search-input"
                 value={searchName}
-                onChange={e => { setSearchName(e.target.value); set('nom', e.target.value) }}
-                placeholder="ex. Olivier, Ficus, Aloe..."
+                onChange={e => { setSearchName(e.target.value); set('nom', e.target.value); setIdentified(false); setAiStatus(null) }}
+                placeholder="ex. Rosier, Monstera, Basilic..."
+                autoComplete="off"
                 onKeyDown={e => e.key === 'Enter' && identify()}
               />
               <button
                 className="btn-identify"
                 onClick={identify}
-                disabled={identifying || !searchName.trim()}
+                disabled={!searchName.trim()}
               >
-                {identifying ? <><span className="spinner" /> Analyse...</> : '✨ Identifier'}
+                ✨ Remplir
               </button>
             </div>
 
-            {aiStatus === 'loading' && (
-              <div className="ai-status">
-                <span className="spinner" />
-                Identification en cours...
+            {suggestions.length > 0 && (
+              <div className="suggestions">
+                {suggestions.map(fiche => (
+                  <button key={fiche.nom} className="suggestion" onClick={() => fillFrom(fiche)}>
+                    <span className="suggestion-emoji">{fiche.emoji}</span>
+                    <span>{fiche.nom} <em>{fiche.nomLatin}</em></span>
+                  </button>
+                ))}
               </div>
             )}
             {aiStatus === 'success' && identified && (
               <div className="identified-badge">
-                ✅ Fiche remplie automatiquement — vérifie et ajuste si besoin
+                ✅ Fiche remplie — indique juste l'emplacement
               </div>
             )}
             {aiStatus === 'error' && (
               <div className="ai-status error">
-                ⚠️ Identification échouée — remplis manuellement
+                Pas dans la base : remplis les champs ci-dessous
               </div>
             )}
           </div>
 
-          {(identified || plant) && (
+          {(identified || plant || searchName.trim()) && (
             <>
               <div className="section-label">Icône</div>
               <div className="emoji-picker">
@@ -423,14 +405,26 @@ Format exact :
                     <option value="ombre">🌑 Ombre</option>
                   </select>
                 </div>
+              </div>
+              <div className="row">
                 <div className="field">
-                  <label>Arrosage (jours)</label>
+                  <label>☀️ Arrosage été (jours)</label>
                   <input
                     type="number"
                     min="1"
                     max="90"
                     value={form.arrosageFreq}
                     onChange={e => set('arrosageFreq', parseInt(e.target.value) || 7)}
+                  />
+                </div>
+                <div className="field">
+                  <label>❄️ Arrosage hiver (jours)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="90"
+                    value={form.arrosageFreqHiver || form.arrosageFreq}
+                    onChange={e => set('arrosageFreqHiver', parseInt(e.target.value) || 14)}
                   />
                 </div>
               </div>
